@@ -1,0 +1,31 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.log
+
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Android / Gradle build outputs & local SDK path
+android-app/.gradle/
+android-app/build/
+android-app/app/build/
+android-app/app/.cxx/
+android-app/local.properties
+*.apk
+*.aab
+
+# Downloaded NCNN SDK & exported YOLO model weights
+# Regenerate with: python tools/setup_android_deps.py --model yolo11n.pt --imgsz 320
+android-app/app/src/main/cpp/ncnn-android/
+android-app/app/src/main/assets/*.param
+android-app/app/src/main/assets/*.bin
+android-app/app/src/main/assets/*.onnx
+*.pt

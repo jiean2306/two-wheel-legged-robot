@@ -1,0 +1,3 @@
+# Core pi-vision package uses Python 3 standard library only (zero required dependencies).
+# Optional: uncomment or install for live UART output to STM32/ESP32/Teensy MCU.
+# pyserial>=3.5

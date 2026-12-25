@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Honor8X Vision</string>
+    <string name="hud_initializing">Initializing offline human rescue vision...</string>
+    <string name="btn_engine_ncnn">NCNN: ON</string>
+    <string name="btn_engine_onnx">NCNN: OFF (ONNX)</string>
+    <string name="btn_engine_off">VISION: OFF</string>
+    <string name="btn_antiblur_on">Anti-Blur: ON</string>
+    <string name="btn_antiblur_off">Anti-Blur: OFF</string>
+    <string name="btn_dim_off">Dim Screen</string>
+    <string name="btn_dim_on">Restore Screen</string>
+</resources>

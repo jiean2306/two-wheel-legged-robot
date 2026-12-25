@@ -1,0 +1,16 @@
+[Unit]
+Description=Offline Honor 8X -> Pi 3 B+ Robot Vision Controller
+After=local-fs.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/pi-vision
+ExecStart=/usr/bin/python3 /home/pi/pi-vision/main.py --launch-app --target-class 0
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
