@@ -4,6 +4,30 @@ Main repository for our **two-wheel legged search-and-rescue robot** team projec
 
 This repository currently contains the **Computer Vision** subsystem (completely offline, air-gapped human detection & tracking on Honor 8X → ESP32). Teammates can add additional subsystems (balance control, mechanical CAD, localization / rescue alert comms, etc.) as the project grows.
 
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Phone["Honor 8X (Offline, Airplane Mode)"]
+        CAM["Camera2 YUV 640x480"] --> YOLO["YOLO11n 320x320 (NCNN / ONNX)"]
+        YOLO --> TRK["Human Tracker (class 0) + 300 ms Watchdog"]
+        TRK --> OTG["USB OTG Serial (115200 8N1)"]
+    end
+    OTG -->|"10-byte CRC-8 @ 20 Hz"| RX["ESP32 UART RX + 500 ms Watchdog"]
+    subgraph MCU["ESP32 Microcontroller"]
+        RX --> BAL["Wheel-Legged Balance Loop (200-1000 Hz)"]
+        RX --> RES["Human Locked -> Rescue Beacon / Location Alert"]
+    end
+```
+
+## Live App Demo
+
+Side-by-side live captures on the **Honor 8X** (`JSN-L22`, Airplane Mode ON, `34.0 °C`) running the exact same YOLO11n `320×320` FP32 model locked to `person` (`class 0`):
+
+| `NCNN: ON` (~9.6 FPS, 105.4 ms avg) | `NCNN: OFF (ONNX)` (~5.7 FPS, 175.0 ms avg) |
+| :---: | :---: |
+| <img src="docs/images/demo_ncnn.png" width="280" alt="Honor 8X NCNN mode" /> | <img src="docs/images/demo_onnx.png" width="280" alt="Honor 8X ONNX mode" /> |
+
 ## Primary Architecture — Phone-Only → ESP32 (No Raspberry Pi Required)
 
 - **Honor 8X** (`JSN-L22`, Kirin 710, Airplane Mode ON, **zero `INTERNET` permission** in Android manifest) runs **Camera2 + YOLO11n (`person`, class `0`)** locally on-device.
@@ -16,14 +40,14 @@ This repository currently contains the **Computer Vision** subsystem (completely
 
 ### Measured Benchmark on Honor 8X (Kirin 710, Android 10)
 
-Live ADB benchmark (`n=15` frames each, `320×320` FP32, `4` threads, battery `37.0 °C`):
+Steady-state live HUD benchmark (`320×320` FP32, `4` threads, battery `34.0 °C`, Airplane Mode ON):
 
-| Engine | Median `inf_ms` | Avg `inf_ms` | Median FPS |
+| Engine | Avg `inf_ms` (HUD) | Live FPS | Speedup |
 |---|---:|---:|---:|
-| **`NCNN: ON`** (`model.ncnn`) | `169.6 ms` | `170.6 ms` | **`6.9 FPS`** |
-| **`NCNN: OFF (ONNX)`** (`model.onnx`) | **`152.8 ms`** | `160.1 ms` | `6.0 FPS` |
+| **`NCNN: ON`** (`model.ncnn`) | **`105.4 ms`** | **`9.6 FPS`** | **`1.50× – 1.76× faster`** |
+| **`NCNN: OFF (ONNX)`** (`model.onnx`) | `175.0 – 185.3 ms` | `5.7 FPS` | `1.00× (baseline)` |
 
-*(Both engines are nearly tied on FP32 YOLO11n on ARMv8.0 Cortex-A73 without native FP16 arithmetic; reducing input size to `256×256` or switching to NanoDet-Plus/INT8 can raise FPS further.)*
+*(Cooler idle runs around `31–32 °C` hit `~88–103 ms` / `~10–11 FPS` on NCNN. Reducing input size to `256×256` or switching to NanoDet-Plus/INT8 can raise FPS further.)*
 
 ## Optional Mode — Raspberry Pi 3 B+
 
@@ -53,6 +77,7 @@ two-wheel-legged-robot/
 ├── esp32-firmware/
 │   └── rescue_vision_rx/
 │       └── rescue_vision_rx.ino         # Arduino/ESP32 receiver + CRC-8 + 500 ms watchdog
+├── docs/images/                  # Live Honor 8X NCNN vs ONNX demo screenshots
 ├── pi-vision/                    # Optional Raspberry Pi 3 B+ Python package (stdlib core)
 ├── tools/
 │   ├── setup_android_deps.py     # Downloads NCNN Android SDK & exports YOLO NCNN + ONNX models
