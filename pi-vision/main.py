@@ -30,6 +30,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--launch-app", action="store_true", help="Auto-launch Honor 8X vision app via ADB on reconnect")
     p.add_argument("--target-class", default="0", help="Target COCO class ID(s), e.g. '0' for person or 'all'")
     p.add_argument("--min-conf", type=float, default=0.40, help="Minimum detection confidence (default: 0.40)")
+    p.add_argument("--target-dist-m", type=float, default=1.20, help="Desired stopping distance from human in meters (default: 1.20)")
+    p.add_argument("--person-height-m", type=float, default=1.70, help="Assumed standing human height in meters (default: 1.70)")
+    p.add_argument("--cam-height-m", type=float, default=0.0, help="Optional camera height above floor in meters for ground-plane fallback (default: 0.0)")
+    p.add_argument("--dist-scale", type=float, default=0.917, help="Calibration scale factor for distance estimates (default: 0.917)")
     p.add_argument("--max-fps", type=int, default=20, help="Nominal phone FPS cap (default: 20)")
     p.add_argument("--throttled-fps", type=int, default=10, help="Phone FPS cap when overheating (default: 10)")
     p.add_argument("--temp-limit-c", type=float, default=45.0, help="Thermal throttle threshold in C (default: 45.0)")
@@ -55,6 +59,10 @@ def main(argv: Optional[list[str]] = None) -> int:
         TrackerConfig(
             target_class_ids=target_ids,
             min_conf=args.min_conf,
+            target_distance_m=args.target_dist_m,
+            assumed_person_height_m=args.person_height_m,
+            camera_height_m=args.cam_height_m,
+            distance_scale=args.dist_scale,
         )
     )
     mcu = McuBridge(port=args.mcu_port, baudrate=args.baud)
@@ -98,6 +106,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                 client.send_command(f"SET_FPS {fps_cmd}")
                 client.send_command(f"SET_CONF {args.min_conf:.2f}")
                 client.send_command(f"SET_CLASSES {cls_arg}")
+                client.send_command(f"SET_DIST {args.target_dist_m:.2f} {args.dist_scale:.3f}")
+                if args.cam_height_m > 0.0:
+                    client.send_command(f"SET_CAM_HEIGHT {args.cam_height_m:.2f}")
 
             # Thermal monitoring every 10 seconds when ADB is enabled.
             if adb_bridge is not None and (loop_start - last_health_check) >= 10.0:

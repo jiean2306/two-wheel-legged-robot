@@ -27,7 +27,8 @@ class Camera2Controller(
     private val context: Context,
     private val previewView: TextureView,
     private val onFrame: (image: Image, rotationDeg: Int) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onCameraIntrinsics: ((hfovDeg: Float, vfovDeg: Float) -> Unit)? = null
 ) {
     companion object {
         private const val TAG = "Camera2Controller"
@@ -123,7 +124,15 @@ class Camera2Controller(
             cameraCharacteristics = chars
             sensorOrientationDeg = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
             selectedSize = chooseBestYuvSize(chars)
-            Log.i(TAG, "Opening camera $camId size=${selectedSize.width}x${selectedSize.height} sensorRot=$sensorOrientationDeg")
+            val (hfovDeg, vfovDeg) = computeUprightFovDeg(chars, selectedSize, sensorOrientationDeg)
+            Log.i(
+                TAG,
+                String.format(
+                    "Opening camera %s size=%dx%d sensorRot=%d uprightFOV=%.1fx%.1f deg",
+                    camId, selectedSize.width, selectedSize.height, sensorOrientationDeg, hfovDeg, vfovDeg
+                )
+            )
+            onCameraIntrinsics?.invoke(hfovDeg, vfovDeg)
 
             imageReader = ImageReader.newInstance(
                 selectedSize.width,
@@ -280,5 +289,45 @@ class Camera2Controller(
     private fun chooseFastFpsRange(ranges: Array<Range<Int>>?): Range<Int>? {
         if (ranges.isNullOrEmpty()) return null
         return ranges.maxWithOrNull(compareBy<Range<Int>> { it.lower }.thenBy { it.upper })
+    }
+
+    /**
+     * Computes the upright (post-rotation) camera HFOV and VFOV in degrees from Camera2
+     * physical sensor size and focal length, accounting for stream aspect-ratio cropping.
+     * Falls back to safe portrait defaults (53 x 67 deg) if HAL omits lens metadata.
+     */
+    private fun computeUprightFovDeg(
+        chars: CameraCharacteristics,
+        streamSize: Size,
+        rotationDeg: Int
+    ): Pair<Float, Float> {
+        val defaultPortrait = Pair(53.0f, 67.0f)
+        val physical = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return defaultPortrait
+        val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+        val focal = focalLengths?.firstOrNull() ?: return defaultPortrait
+        if (physical.width <= 0f || physical.height <= 0f || focal <= 0f) return defaultPortrait
+
+        // Compute effective cropped sensor dimensions matching selected stream aspect ratio.
+        val sensorAspect = physical.width / physical.height
+        val streamAspect = streamSize.width.toFloat() / streamSize.height.toFloat()
+        val effSensorW: Float
+        val effSensorH: Float
+        if (streamAspect > sensorAspect) {
+            effSensorW = physical.width
+            effSensorH = physical.width / streamAspect
+        } else {
+            effSensorH = physical.height
+            effSensorW = physical.height * streamAspect
+        }
+
+        val sensorHfovDeg = Math.toDegrees(2.0 * kotlin.math.atan((effSensorW / (2.0 * focal)))).toFloat()
+        val sensorVfovDeg = Math.toDegrees(2.0 * kotlin.math.atan((effSensorH / (2.0 * focal)))).toFloat()
+
+        val normRot = ((rotationDeg % 360) + 360) % 360
+        return if (normRot == 90 || normRot == 270) {
+            Pair(sensorVfovDeg, sensorHfovDeg)
+        } else {
+            Pair(sensorHfovDeg, sensorVfovDeg)
+        }
     }
 }

@@ -119,6 +119,10 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
         btnAntiBlur = findViewById(R.id.btnAntiBlur)
         btnDim = findViewById(R.id.btnDim)
 
+        findViewById<View>(R.id.hudContainer).addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            overlayView.topInsetPx = v.bottom.toFloat()
+        }
+
         socketServer = UsbSocketServer(UsbSocketServer.DEFAULT_SOCKET_NAME, this)
         usbSerialBridge = UsbSerialMcuBridge(
             context = this,
@@ -133,7 +137,11 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
             context = this,
             previewView = previewView,
             onFrame = { image, rotDeg -> processFrame(image, rotDeg) },
-            onError = { msg -> showBanner("CAMERA: $msg") }
+            onError = { msg -> showBanner("CAMERA: $msg") },
+            onCameraIntrinsics = { hfovDeg, vfovDeg ->
+                robotTracker.updateCameraFov(hfovDeg, vfovDeg)
+                Log.i(TAG, String.format(Locale.US, "Updated tracker FOV: %.1f x %.1f deg", hfovDeg, vfovDeg))
+            }
         ).apply {
             maxFps = DEFAULT_MAX_FPS
             antiBlurEnabled = true
@@ -276,6 +284,20 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
                 }
                 runOnUiThread { setEngine(eng) }
             }
+
+            "SET_DIST" -> {
+                val toks = arg.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                val targetM = toks.getOrNull(0)?.toFloatOrNull()
+                val scale = toks.getOrNull(1)?.toFloatOrNull()
+                robotTracker.updateDistanceConfig(targetDistanceM = targetM, distanceScale = scale)
+                Log.i(TAG, "Set dist target=${robotTracker.cfg.targetDistanceM}m scale=${robotTracker.cfg.distanceScale}")
+            }
+
+            "SET_CAM_HEIGHT" -> {
+                val h = arg.toFloatOrNull() ?: return
+                robotTracker.updateCameraHeight(h)
+                Log.i(TAG, "Set cameraHeightM=${robotTracker.cfg.cameraHeightM}m")
+            }
         }
     }
 
@@ -288,7 +310,7 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
             robotTracker.resetFilter()
             val stopSp = robotTracker.safeStopSetpoint()
             latestSetpoint = stopSp
-            overlayView.updateDetections(emptyList(), null)
+            overlayView.updateDetections(emptyList(), stopSp)
             usbSerialBridge.sendPacket(RobotTracker.encodeMcuPacket(stopSp))
         }
         Log.i(TAG, "Switched inference engine to $engine")
@@ -321,8 +343,12 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
                     } else {
                         Long.MAX_VALUE
                     }
-                    val sp = robotTracker.compute(lastObjs, ageMs)
-                    latestSetpoint = sp
+                    val sp = if (ageMs > robotTracker.cfg.watchdogTimeoutMs) {
+                        robotTracker.resetFilter()
+                        robotTracker.safeStopSetpoint().also { latestSetpoint = it }
+                    } else {
+                        latestSetpoint
+                    }
                     usbSerialBridge.sendPacket(RobotTracker.encodeMcuPacket(sp))
                 } catch (e: Exception) {
                     Log.w(TAG, "MCU loop error: ${e.message}")
@@ -390,8 +416,16 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
         }
         lastFrameDoneNs = t1Ns
 
-        lastObjs = objs
+        val annotatedObjs = robotTracker.annotateDetections(objs)
+        lastObjs = annotatedObjs
         lastDetTimestampMs = SystemClock.elapsedRealtime()
+
+        val sp = if (engine == InferenceEngine.OFF) {
+            robotTracker.safeStopSetpoint()
+        } else {
+            robotTracker.compute(annotatedObjs, 0L)
+        }
+        latestSetpoint = sp
 
         val seq = frameSeq.incrementAndGet()
         val frame = FrameResult(
@@ -401,13 +435,13 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
             infMs = infMs,
             imgW = uprightSize.first,
             imgH = uprightSize.second,
-            objs = objs
+            objs = annotatedObjs,
+            action = sp.action.name
         )
         socketServer.enqueueLine(frame.toNdjsonLine())
 
-        val locked = if (engine == InferenceEngine.OFF) null else latestSetpoint.target
         if (!isDimmed) {
-            overlayView.updateDetections(objs, locked)
+            overlayView.updateDetections(annotatedObjs, sp)
         }
 
         val nowMs = SystemClock.elapsedRealtime()
@@ -415,7 +449,7 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
             lastHudUpdateMs = nowMs
             val tempC = readBatteryTempC()
             applyThermalThrottle(tempC)
-            runOnUiThread { updateHud(infMs, objs.size, tempC) }
+            runOnUiThread { updateHud(infMs, annotatedObjs.size, tempC) }
         }
     }
 
@@ -482,9 +516,28 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
             else -> ""
         }
 
+        val distLine = if (sp.targetLocked) {
+            val side = when {
+                sp.yawErrDeg < -5f -> String.format(Locale.US, "L%.0f°", -sp.yawErrDeg)
+                sp.yawErrDeg > 5f -> String.format(Locale.US, "R%.0f°", sp.yawErrDeg)
+                else -> "CTR"
+            }
+            String.format(
+                Locale.US,
+                "DIST: %.2fm(%s) BOX %.0f%% %s | ACT: %s",
+                sp.distanceM,
+                sp.distanceMethod,
+                sp.boxSizePct,
+                side,
+                sp.action.name
+            )
+        } else {
+            "DIST: -- | ACT: ${sp.action.name}"
+        }
+
         statusText.text = String.format(
             Locale.US,
-            "ENG: %s | TARGET: %s | FPS: %.1f/%d | INF: %.1fms\nESP32: %s | ADB: %s | TEMP: %.1fC | %s\nCMD: v=%+.2fm/s yaw=%+.2frad/s | OBJ: %d%s",
+            "ENG: %s | %s | FPS: %.1f/%d | INF: %.1fms\nESP32: %s | ADB: %s | TEMP: %.1fC | %s\n%s\nCMD: v=%+.2fm/s yaw=%+.2frad/s | OBJ: %d%s",
             engineLabel,
             classLabel,
             smoothedFps,
@@ -494,6 +547,7 @@ class MainActivity : AppCompatActivity(), UsbSocketServer.Listener {
             adbLabel,
             tempC,
             lockStr,
+            distLine,
             sp.linearVelMS,
             sp.yawRateRadS,
             objCount,

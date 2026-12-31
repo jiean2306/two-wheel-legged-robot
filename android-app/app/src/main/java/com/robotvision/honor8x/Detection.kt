@@ -10,7 +10,9 @@ data class Detection(
     val cx: Float,
     val cy: Float,
     val w: Float,
-    val h: Float
+    val h: Float,
+    val distM: Float? = null,
+    val yawDeg: Float? = null
 )
 
 data class FrameResult(
@@ -20,17 +22,22 @@ data class FrameResult(
     val infMs: Float,
     val imgW: Int,
     val imgH: Int,
-    val objs: List<Detection>
+    val objs: List<Detection>,
+    val action: String? = null
 ) {
     fun toNdjsonLine(): String {
-        val sb = StringBuilder(128 + objs.size * 96)
+        val sb = StringBuilder(144 + objs.size * 128)
         sb.append("{\"seq\":").append(seq)
             .append(",\"ts_ms\":").append(tsMs)
             .append(",\"fps\":").append(String.format(Locale.US, "%.1f", fps))
             .append(",\"inf_ms\":").append(String.format(Locale.US, "%.1f", infMs))
             .append(",\"img_w\":").append(imgW)
             .append(",\"img_h\":").append(imgH)
-            .append(",\"objs\":[")
+        if (action != null) {
+            val safeAction = action.replace("\\", "\\\\").replace("\"", "\\\"")
+            sb.append(",\"action\":\"").append(safeAction).append('"')
+        }
+        sb.append(",\"objs\":[")
 
         for (i in objs.indices) {
             if (i > 0) sb.append(',')
@@ -43,7 +50,13 @@ data class FrameResult(
                 .append(",\"cy\":").append(String.format(Locale.US, "%.4f", o.cy))
                 .append(",\"w\":").append(String.format(Locale.US, "%.4f", o.w))
                 .append(",\"h\":").append(String.format(Locale.US, "%.4f", o.h))
-                .append('}')
+            if (o.distM != null) {
+                sb.append(",\"dist_m\":").append(String.format(Locale.US, "%.2f", o.distM))
+            }
+            if (o.yawDeg != null) {
+                sb.append(",\"yaw_deg\":").append(String.format(Locale.US, "%.1f", o.yawDeg))
+            }
+            sb.append('}')
         }
         sb.append("]}")
         return sb.toString()

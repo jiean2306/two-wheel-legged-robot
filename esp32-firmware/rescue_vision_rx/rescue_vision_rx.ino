@@ -6,7 +6,7 @@
  *
  *   [0]    0xAA  header byte 1
  *   [1]    0x55  header byte 2
- *   [2]    u8    flags (bit 0 = HUMAN_LOCKED, bit 1 = STALE/WATCHDOG)
+ *   [2]    u8    flags (bit 0 = HUMAN_LOCKED, bit 1 = STALE/WATCHDOG, bit 2 = ARRIVED)
  *   [3..4] i16   linear velocity setpoint (mm/s, +forward / -reverse)
  *   [5..6] i16   yaw rate setpoint (mrad/s, +CCW left / -CW right)
  *   [7..8] u16   nominal leg height (mm)
@@ -45,6 +45,7 @@ static constexpr uint8_t HEADER_1 = 0xAA;
 static constexpr uint8_t HEADER_2 = 0x55;
 static constexpr uint8_t FLAG_HUMAN_LOCKED = 0x01;
 static constexpr uint8_t FLAG_STALE = 0x02;
+static constexpr uint8_t FLAG_ARRIVED = 0x04;
 static constexpr size_t PACKET_SIZE = 10;
 
 // Decoded robot command (read these from your 200-1000 Hz IMU balance loop)
@@ -53,6 +54,20 @@ volatile float cmd_yaw_rad_s = 0.0f;
 volatile float cmd_leg_height_m = 0.24f;
 volatile bool human_locked = false;
 volatile bool vision_stale = true;
+volatile bool human_arrived = false;
+
+static const char* action_label() {
+  if (vision_stale) return "STALE";
+  if (!human_locked) return "SEARCH";
+  if (human_arrived) return "ARRIVED";
+  if (cmd_v_m_s < -0.01f) return "BACK_UP";
+  if (cmd_v_m_s > 0.01f && cmd_yaw_rad_s > 0.01f) return "FORWARD_LEFT";
+  if (cmd_v_m_s > 0.01f && cmd_yaw_rad_s < -0.01f) return "FORWARD_RIGHT";
+  if (cmd_v_m_s > 0.01f) return "FORWARD";
+  if (cmd_yaw_rad_s > 0.01f) return "TURN_LEFT";
+  if (cmd_yaw_rad_s < -0.01f) return "TURN_RIGHT";
+  return "HOLD";
+}
 
 static uint8_t rx_buf[PACKET_SIZE];
 static size_t rx_idx = 0;
@@ -98,10 +113,12 @@ static void handle_packet(const uint8_t* pkt) {
 
   human_locked = (flags & FLAG_HUMAN_LOCKED) != 0;
   vision_stale = (flags & FLAG_STALE) != 0;
+  human_arrived = (flags & FLAG_ARRIVED) != 0;
 
   if (vision_stale || !human_locked) {
     cmd_v_m_s = 0.0f;
     cmd_yaw_rad_s = 0.0f;
+    human_arrived = false;
   } else {
     cmd_v_m_s = static_cast<float>(v_mm_s) * 0.001f;
     cmd_yaw_rad_s = static_cast<float>(yaw_mrad_s) * 0.001f;
@@ -112,9 +129,9 @@ static void handle_packet(const uint8_t* pkt) {
 
   // =========================================================================
   // TODO [Rescue Alert Hook]:
-  //   If human_locked is true (and especially when abs(cmd_v_m_s) < 0.05f,
-  //   meaning the robot has arrived in front of the person), trigger your
-  //   rescue beacon / buzzer / GPS+LoRa location broadcast here!
+  //   If human_arrived is true (robot has reached the human's stop band and
+  //   centered on them), trigger your rescue beacon / buzzer / GPS+LoRa
+  //   location broadcast here!
   // =========================================================================
 }
 
@@ -171,6 +188,7 @@ void loop() {
     cmd_v_m_s = 0.0f;
     cmd_yaw_rad_s = 0.0f;
     human_locked = false;
+    human_arrived = false;
     vision_stale = true;
   }
 
@@ -186,8 +204,10 @@ void loop() {
   if (now - last_log_ms >= 250) {
     last_log_ms = now;
     Serial.printf(
-      "LOCK=%d STALE=%d v=%+.3f m/s yaw=%+.3f rad/s h=%.3f m pkts=%lu crc_err=%lu\n",
+      "ACT=%s LOCK=%d ARR=%d STALE=%d v=%+.3f m/s yaw=%+.3f rad/s h=%.3f m pkts=%lu crc_err=%lu\n",
+      action_label(),
       human_locked ? 1 : 0,
+      human_arrived ? 1 : 0,
       vision_stale ? 1 : 0,
       cmd_v_m_s,
       cmd_yaw_rad_s,

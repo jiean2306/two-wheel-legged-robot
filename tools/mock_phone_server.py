@@ -20,6 +20,9 @@ class MockPhoneServer:
         self.conf_thresh = 0.35
         self.allowed_classes: Optional[Set[int]] = None
         self.dimmed = False
+        self.target_dist_m = 1.20
+        self.dist_scale = 1.0
+        self.cam_height_m = 0.0
 
         self.received_commands: List[str] = []
         self._cmd_lock = threading.Lock()
@@ -115,16 +118,25 @@ class MockPhoneServer:
                 t = now - t0
                 seq += 1
 
-                # Simulate smoothly oscillating person + occasional chair.
+                # Simulate a person walking smoothly between 0.65m and 3.0m and left/right.
+                sim_dist_m = 1.825 + 1.175 * math.cos(t * 0.45)
+                tan_half_v = math.tan(math.radians(67.0 * 0.5))
+                tan_half_h = math.tan(math.radians(53.0 * 0.5))
+                sim_h = min(0.95, 1.70 / (2.0 * sim_dist_m * tan_half_v))
+                sim_w = min(0.80, 0.45 / (2.0 * sim_dist_m * tan_half_h))
+                sim_cx = 0.5 + 0.25 * math.sin(t * 0.7)
+                sim_yaw_deg = math.degrees(math.atan((sim_cx - 0.5) * 2.0 * tan_half_h))
                 objs = [
                     {
                         "cls": 0,
                         "label": "person",
                         "conf": 0.91,
-                        "cx": round(0.5 + 0.25 * math.sin(t * 0.8), 4),
-                        "cy": 0.56,
-                        "w": 0.22,
-                        "h": round(0.46 + 0.12 * math.cos(t * 0.5), 4),
+                        "cx": round(sim_cx, 4),
+                        "cy": 0.52,
+                        "w": round(sim_w, 4),
+                        "h": round(sim_h, 4),
+                        "dist_m": round(sim_dist_m * self.dist_scale, 2),
+                        "yaw_deg": round(sim_yaw_deg, 1),
                     },
                     {
                         "cls": 56,
@@ -190,6 +202,23 @@ class MockPhoneServer:
                     pass
         elif cmd == "SET_DIM":
             self.dimmed = arg in ("1", "true", "True")
+        elif cmd == "SET_DIST":
+            toks = arg.split()
+            if toks:
+                try:
+                    self.target_dist_m = max(0.4, min(8.0, float(toks[0])))
+                except ValueError:
+                    pass
+            if len(toks) >= 2:
+                try:
+                    self.dist_scale = max(0.2, min(3.0, float(toks[1])))
+                except ValueError:
+                    pass
+        elif cmd == "SET_CAM_HEIGHT":
+            try:
+                self.cam_height_m = max(0.0, min(2.5, float(arg)))
+            except ValueError:
+                pass
 
 
 def main() -> int:

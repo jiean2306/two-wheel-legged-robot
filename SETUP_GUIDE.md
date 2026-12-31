@@ -79,9 +79,18 @@ This automatically:
 
 ### Phone → Pi NDJSON (over `localabstract:robot_vision`)
 ```json
-{"seq":12,"ts_ms":1735000123456,"fps":21.5,"inf_ms":34.2,"img_w":480,"img_h":640,"objs":[{"cls":0,"label":"person","conf":0.89,"cx":0.512,"cy":0.604,"w":0.210,"h":0.440}]}
+{"seq":12,"ts_ms":1735000123456,"fps":21.5,"inf_ms":34.2,"img_w":480,"img_h":640,"action":"FORWARD_RIGHT","objs":[{"cls":0,"label":"person","conf":0.89,"cx":0.612,"cy":0.520,"w":0.210,"h":0.440,"dist_m":2.42,"yaw_deg":11.5}]}
 ```
-All coordinates are normalized `[0.0, 1.0]` in the upright frame.
+All coordinates are normalized `[0.0, 1.0]` in the upright frame; `dist_m` and `yaw_deg` are populated for person detections (`class 0`).
+
+### Distance Estimation & Move-Towards-Human Policy
+- Camera FOV is auto-detected from Android Camera2 lens metadata (safe portrait fallback: `53° × 67°`).
+- Method tags on HUD: `H` (full-body height), `G` (ground-plane feet, when `cameraHeightM > 0.05` and feet visible), `W` (clipped width fallback), `C` (side-clipped safe min estimate).
+- Default thresholds (configurable via `SET_DIST <target_m> [scale]`):
+  - `> 1.40 m`: `FORWARD` / `FORWARD_LEFT` / `FORWARD_RIGHT` (if `|yaw| >= 35°`, rotates first with `v = 0`)
+  - `0.75 – 1.40 m`: `TURN_LEFT` / `TURN_RIGHT` if `|yaw| >= 5°`, else `ARRIVED` (`FLAG_ARRIVED = 0x04`)
+  - `< 0.75 m`: `BACK_UP` gently (max `0.20 m/s`)
+- Calibrate with a tape measure: `python tools/calibrate_distance.py --true-dist-m 2.0 --measured-dist-m <shown>` (or omit `--measured-dist-m` to sample live over ADB).
 
 ### Pi → Phone Commands (newline-terminated ASCII)
 | Command | Effect |
@@ -91,13 +100,15 @@ All coordinates are normalized `[0.0, 1.0]` in the upright frame.
 | `SET_CONF <0.05..0.95>` | Updates minimum detection confidence |
 | `SET_CLASSES <csv\|all>` | Filters reported COCO class IDs (e.g. `SET_CLASSES 0,32` or `SET_CLASSES all`) |
 | `SET_DIM <0\|1>` | Dims screen & disables preview rendering to save power/heat |
+| `SET_DIST <target_m> [scale]` | Updates stopping distance (`0.4–8.0 m`) and calibration scale (`0.2–3.0`) |
+| `SET_CAM_HEIGHT <meters>` | Sets camera height above floor (`0–2.5 m`) for ground-plane fallback |
 
-### Pi → Balance MCU UART Binary Packet (10 bytes, little-endian `<BBBhhHB`)
+### Pi / Phone → Balance MCU UART Binary Packet (10 bytes, little-endian `<BBBhhHB`)
 | Byte(s) | Type | Field | Notes |
 |---|---|---|---|
 | `0` | `u8` | `0xAA` | Sync header byte 1 |
 | `1` | `u8` | `0x55` | Sync header byte 2 |
-| `2` | `u8` | `flags` | Bit 0 = `target_locked`, Bit 1 = `stale` (watchdog) |
+| `2` | `u8` | `flags` | Bit 0 = `target_locked`, Bit 1 = `stale`, Bit 2 = `arrived` |
 | `3..4` | `i16` | `v_mm_s` | Forward velocity setpoint (`mm/s`, `+forward`) |
 | `5..6` | `i16` | `yaw_mrad_s` | Yaw rate setpoint (`mrad/s`, `+CCW/left`) |
 | `7..8` | `u16` | `height_mm` | Nominal chassis/leg height (`mm`) |

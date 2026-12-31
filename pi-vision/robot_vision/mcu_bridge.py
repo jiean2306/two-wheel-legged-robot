@@ -3,7 +3,7 @@
 Packet layout (10 bytes, little-endian):
   [0]     0xAA  header byte 1
   [1]     0x55  header byte 2
-  [2]     u8    flags (bit 0 = target_locked, bit 1 = stale)
+  [2]     u8    flags (bit 0 = target_locked, bit 1 = stale, bit 2 = arrived)
   [3..4]  i16   linear_vel in mm/s
   [5..6]  i16   yaw_rate in mrad/s
   [7..8]  u16   leg_height in mm
@@ -22,6 +22,7 @@ PACKET_HEADER_1 = 0xAA
 PACKET_HEADER_2 = 0x55
 FLAG_TARGET_LOCKED = 0x01
 FLAG_STALE = 0x02
+FLAG_ARRIVED = 0x04
 
 
 def crc8(data: bytes, poly: int = 0x07, init: int = 0x00) -> int:
@@ -42,6 +43,8 @@ def encode_mcu_packet(sp: RobotSetpoint) -> bytes:
         flags |= FLAG_TARGET_LOCKED
     if sp.stale:
         flags |= FLAG_STALE
+    if sp.arrived:
+        flags |= FLAG_ARRIVED
 
     v_mm_s = max(-32768, min(32767, int(round(sp.linear_vel_m_s * 1000.0))))
     yaw_mrad_s = max(-32768, min(32767, int(round(sp.yaw_rate_rad_s * 1000.0))))
@@ -53,11 +56,13 @@ def encode_mcu_packet(sp: RobotSetpoint) -> bytes:
 
 
 def format_mcu_ascii(sp: RobotSetpoint) -> str:
+    dist_str = f"{sp.distance_m:.2f}m({sp.distance_method})" if sp.target_locked else "--"
     return (
-        f"SP v={sp.linear_vel_m_s:+.3f}m/s "
+        f"ACT={sp.action} dist={dist_str} "
+        f"v={sp.linear_vel_m_s:+.3f}m/s "
         f"yaw={sp.yaw_rate_rad_s:+.3f}rad/s "
         f"h={sp.leg_height_m:.3f}m "
-        f"lock={int(sp.target_locked)} stale={int(sp.stale)}"
+        f"lock={int(sp.target_locked)} arr={int(sp.arrived)} stale={int(sp.stale)}"
     )
 
 
