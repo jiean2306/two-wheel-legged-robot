@@ -2,6 +2,8 @@
 
 Main repository for our **two-wheel legged search-and-rescue robot** team project.
 
+> **New teammate or AI assistant?** Start with **[HANDOVER.md](HANDOVER.md)** — it contains a copy-paste AI prompt, exact Honor 8X calibration/state, modified USB OTG wiring, verified 10-byte CRC-8 hex test vectors, and the ESP32 integration checklist.
+
 This repository currently contains the **Computer Vision** subsystem (completely offline, air-gapped human detection & tracking on Honor 8X → ESP32). Teammates can add additional subsystems (balance control, mechanical CAD, localization / rescue alert comms, etc.) as the project grows.
 
 ## System Architecture
